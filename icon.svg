@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none">
+  <defs>
+    <linearGradient id="knowledge-pages" x1="7" y1="9" x2="29" y2="26" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#39BFA6"/><stop offset="1" stop-color="#4971E6"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#knowledge-pages)" d="M7 10a1 1 0 0 1 1-1c3.7 0 6.5.6 9 2.4V27c-2.4-1.8-5.2-2.5-9-2.5a1 1 0 0 1-1-1V10Zm22 0a1 1 0 0 0-1-1c-3.7 0-6.5.6-9 2.4V27c2.4-1.8 5.2-2.5 9-2.5a1 1 0 0 0 1-1V10Z"/>
+  <path d="M22 8.7 26 8v9l-2-1.2-2 2.2Z" fill="#355AC6"/>
+</svg>

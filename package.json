@@ -1,0 +1,27 @@
+{
+  "name": "dsh-knowledge",
+  "version": "0.1.0",
+  "description": "Browse and maintain a local Markdown knowledge base in DeepSeek Harness.",
+  "private": true,
+  "type": "module",
+  "engines": { "dsh": "^0.3.0-rc.3", "node": ">=22" },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": ["index.js", "store.js", "lib", "client.js", "cordis.patch.yml", "locale/*.json", "icon.svg"],
+  "scripts": {
+    "build": "node build.js && node --check client.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": ["@deepseek-ai/dsh-client-ui-layout", "@deepseek-ai/dsh-client-ui-sidebar", "@deepseek-ai/dsh-client-locale"]
+    }
+  }
+}

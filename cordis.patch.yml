@@ -1,0 +1,7 @@
+- insert:
+    - id: dsh-knowledge
+      name: dsh-knowledge
+      config:
+        root: '~/.dshlyn'
+        writable: true
+        routing: true
