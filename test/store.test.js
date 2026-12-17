@@ -82,7 +82,7 @@ test('read nested sections, skip fenced headings and paginate without changing r
   const rest = await run({ ...input, offset: page.nextOffset })
   assert.equal(page.content + rest.content, first)
   assert.equal(page.revision, (await run({ action: 'read', id })).revision)
-  await assert.rejects(run({ ...input, section: 'Example' }), /Section not found/)
+  await assert.rejects(run({ ...input, section: 'Example' }), /Available headings: Setup · Child · Next/)
   await assert.rejects(run({ ...input, limit: 131073 }), /limit/)
 })
 
@@ -101,6 +101,43 @@ test('rank exact title and section above body; search updates on external edits'
   assert.equal((await run({ ...input, domain: 'web' })).total, 1)
   await assert.rejects(run({ ...input, offset: -1 }), /offset/)
   await assert.rejects(run({ ...input, limit: 101 }), /limit/)
+})
+
+test('package names and short tokens do not confuse UI with build', async t => {
+  const { run, put } = await fixture(t)
+  await put('knowledge/web/nuxt-ui.md', note('Nuxt UI', '## Layouts\nUse dashboards to present data.'))
+  await put('knowledge/web/nuxt.md', note('Nuxt', '## Build\nBuild the UI with @nuxt/ui.'))
+  await put('knowledge/rust/patterns.md', note('Builders', '## Build\nA builder requires configuration.'))
+  const search = query => run({ action: 'search', query })
+  const result = await search('UI')
+  assert.deepEqual(result.items.map(item => item.id), ['web/nuxt-ui', 'web/nuxt'])
+  assert.equal((await search('@nuxt/ui')).items[0].id, 'web/nuxt-ui')
+  await put('knowledge/rust/versions.md', note('Numbers', '## Chapters\n4, 13 and 3'))
+  assert.deepEqual((await search('Nuxt UI 4.13.3')).items.map(i => i.id), ['web/nuxt-ui', 'web/nuxt'])
+  assert.equal((await search('13')).items[0].id, 'rust/versions')
+  const fallback = await search('UBreadcrumb UDashboardNavbar')
+  assert.equal(fallback.items[0].id, 'web/nuxt-ui')
+  assert.equal(fallback.items[0].section, 'Layouts')
+  assert.equal((await search('UBreadcrumb')).total, 0)
+  await put('knowledge/web/navbar.md', note('Navigation', '## Top bar\nUDashboardNavbar'))
+  assert.deepEqual((await search('UDashboardNavbar')).items.map(i => i.id), ['web/navbar'])
+})
+
+test('rare task terms outrank incidental mentions of generic words', async t => {
+  const { run, put } = await fixture(t)
+  await put('knowledge/web/ui.md', note('Components', '## Layouts\nDashboards show data.'))
+  for (let i = 0; i < 10; i++) await put(`knowledge/other/doc-${i}.md`, note('Notes', '## Data\nOther content.'))
+  const { items } = await run({ action: 'search', query: 'dashboard navbar data' })
+  assert.equal(items[0].id, 'web/ui')
+  assert.equal(items[0].section, 'Layouts')
+})
+
+test('multiple title keywords prefer the language integration to an overview', async t => {
+  const { run, put } = await fixture(t)
+  await put('knowledge/sql/sqlite.md', note('SQLite', '## Foreign keys\nPython defaults.'))
+  await put('knowledge/sql/sqlite-python.md', note('SQLite from Python', '## Setup\nConfigure foreign keys here.'))
+  const { items } = await run({ action: 'search', query: 'SQLite foreign keys Python' })
+  assert.equal(items[0].id, 'sql/sqlite-python')
 })
 
 test('an exact body match opens the innermost matching section', async t => {

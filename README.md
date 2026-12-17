@@ -32,12 +32,17 @@ owner. Only use a store that should be readable across this profile.
 
 ## Agent workflow
 
+- Start with `knowledge_search` using library names and task keywords, e.g.
+  `{"query":"SQLite foreign keys Python"}`. Scope by domain if useful. Results
+  rank matching titles, headings and distinctive words; if nothing matches,
+  a compound identifier may be split into words. A result is a lead, not
+  proof that a note covers the exact API. Check installed types and source.
+  This is guidance for agents, not an enforced precondition for edits.
+  No conversation scraping, embeddings or external service.
 - `knowledge_status` lists domains, coverage, counts and validation issues.
-- `knowledge_search` accepts keywords, optional domain, limit and offset, e.g.
-  `{"query":"SQLite foreign keys Python"}`. Matches indicate relevance, not
-  correctness. No conversation scraping, embeddings or external service.
 - `knowledge_read` takes `id` such as `sql/README` or `sql/sqlite-python`.
-  Optional `section` selects a heading, including nested content. Use
+  Optional `section` selects a heading, including nested content. A miss lists
+  up to 12 available headings so you can retry without loading the whole note. Use
   `nextOffset` for more. Compare `appliesTo` and `verified` with current facts.
 - `knowledge_update` validates one complete topic. Pass `revision` from a
   fresh full read (or `"new"`), `id` and Markdown `content`. **Defaults to a

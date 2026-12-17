@@ -38,46 +38,78 @@ function tokens(value) {
   return [...new Set(value.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [])]
 }
 
-function rank(note, terms, query, summary) {
+// Short identifiers such as UI and JS must stand alone: "build" is not a UI
+// hit. Prefixes still find plurals and longer identifiers (dashboard/s, SQL/ite).
+function matcher(term) {
+  if (!/^[a-z0-9]+$/.test(term)) return new RegExp(term, 'u')
+  return new RegExp(`(?<![a-z0-9])${term}${term.length <= 2 ? '(?![a-z0-9])' : ''}`)
+}
+
+function rank(note, terms, query, normalized, summary) {
   const { meta, body, sections } = note
   const title = meta.title.toLowerCase()
   const keywords = new Set(tokens(`${meta.id} ${title}`))
   const description = summary.toLowerCase()
   const text = body.toLowerCase()
-  let score = 0, hits = 0, section, best = 0
+  let score = 0, section, best = 0
+  const hits = []
   if (query) {
-    if (query === title || query === meta.id) score += 100
-    else if (title.includes(query)) score += 20
+    const titleWords = tokens(title).join(' ')
+    if (query === meta.id || (titleWords && normalized === titleWords)) score += 100
+    else if (title.includes(query) && terms.some(t => t.pattern.test(title))) score += 20
+    else if (titleWords && ` ${normalized} `.includes(` ${titleWords} `)) score += 8
+    let keywordHits = 0
     for (const term of terms) {
-      if (keywords.has(term)) score += 14
-      else if (title.includes(term)) score += 8
-      else if (description.includes(term)) score += 5
-      else if (text.includes(term)) score += 1
+      if (keywords.has(term.word)) { score += 14; keywordHits++ }
+      else if (term.pattern.test(title)) score += 8
+      else if (term.pattern.test(description)) score += 5
+      else if (term.pattern.test(text)) score += 1
       else continue
-      hits++
+      hits.push(term)
+      term.frequency++
     }
-    if (!hits) return null
-    if (hits === terms.length) score += 25
-    if (text.includes(query)) score += 5
+    if (!hits.length) return null
+    // Prefer the specific integration note over a general library overview.
+    if (keywordHits > 1) score += 10
+    if (hits.length === terms.length) score += 25
+    if (terms.length > 1 && text.includes(query)) score += 5
     for (const heading of sections) {
       const name = heading.name.toLowerCase()
-      const value = terms.filter(t => name.includes(t)).length * 6 + (name.includes(query) ? 10 : 0)
+      const matches = hits.filter(t => t.pattern.test(name)).length
+      const value = matches * 6 + (matches && name.includes(query) ? 10 : 0)
       if (value > best) { section = heading; best = value }
     }
     // Prefer the deepest heading containing an exact body phrase over a
     // partial heading match. Offsets must refer to the untrimmed document.
-    if (text.includes(query) && !section?.name.toLowerCase().includes(query)) {
+    if (terms.length > 1 && text.includes(query) && !section?.name.toLowerCase().includes(query)) {
       const match = note.content.indexOf(body) + text.indexOf(query)
       section = sections.findLast(h => h.start <= match && match < h.end)
+    }
+  }
+  return { note, hits, section, score: score + best }
+}
+
+function excerpt({ note, hits, section, score }, query) {
+  const { body, meta } = note
+  // Prefer the least common matched word over a generic term such as "data".
+  const ranked = hits.toSorted((a, b) => a.frequency - b.frequency)
+  if (!section && query) {
+    for (const hit of ranked) {
+      const pos = body.toLowerCase().search(hit.pattern)
+      if (pos < 0) continue
+      const match = note.content.indexOf(body) + pos
+      section = note.sections.findLast(h => h.start <= match && match < h.end)
+      break
     }
   }
   const fragment = section ? note.content.slice(section.start, section.end) : body
   const flat = fragment.replace(/\s+/g, ' ')
   const lower = flat.toLowerCase()
-  const position = lower.indexOf(query)
-  const start = Math.max(0, (position >= 0 ? position : Math.max(...terms.map(t => lower.indexOf(t)))) - 60)
+  const position = hits.length === 1 ? lower.search(hits[0].pattern) : lower.indexOf(query)
+  const fallback = ranked.find(t => t.pattern.test(lower))
+  const start = Math.max(0, (position >= 0 ? position : fallback ? lower.search(fallback.pattern) : 0) - 60)
   const snippet = (start ? '…' : '') + flat.slice(start, start + 240) + (flat.length > start + 240 ? '…' : '')
-  return { ...meta, snippet, score: score + best, ...(section ? { section: section.name } : {}) }
+  return { ...meta, snippet, score, ...(section ? { section: section.name } : {}) }
 }
 
 async function catalog(root, domain, audit) {
@@ -145,12 +177,38 @@ async function search(root, { query = '', domain, limit = 20, offset = 0 }) {
   if (typeof query !== 'string' || query.length > 256) throw new Error('Query must be a string up to 256 characters')
   if (domain !== undefined && !valid(domain)) throw new Error('Invalid knowledge domain')
   bounded(limit, 'limit', 1, 100)
-  const terms = tokens(query)
-  if (terms.length > 32) throw new Error('Use up to 32 search terms')
+  const allWords = tokens(query)
+  if (allWords.length > 32) throw new Error('Use up to 32 search terms')
+  // In a library query, version fragments like 4, 13 and 3 are poor evidence
+  // on their own. Preserve numeric-only searches and the original phrase.
+  const keywords = allWords.filter(word => !/^\d+$/.test(word))
+  const words = keywords.length ? keywords : allWords
   const { notes } = await catalog(root, domain, false)
-  const items = notes.map(({ note, summary }) => rank(note, terms, query.trim().toLowerCase(), summary))
-    .filter(Boolean).sort((a, b) => b.score - a.score || a.id.localeCompare(b.id))
-  return { ...paginate(items, offset, limit), items: items.slice(offset, offset + limit) }
+  let phrase = query.trim().toLowerCase()
+  function collect(words) {
+    const terms = words.map(word => ({ word, pattern: matcher(word), frequency: 0 }))
+    const normalized = words.join(' ')
+    return notes.map(({ note, summary }) => rank(note, terms, phrase, normalized, summary)).filter(Boolean)
+  }
+  let matches = collect(words)
+  // Only broaden an empty search: a component name like UDashboardNavbar
+  // may not be present verbatim, but the notes may discuss dashboards.
+  if (!matches.length && words.length) {
+    const parts = tokens(query.replace(/(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/g, ' '))
+      .filter(word => word.length > 1 && !/^\d+$/.test(word))
+    if (parts.length <= 32 && parts.some(word => !words.includes(word))) {
+      phrase = parts.join(' ')
+      matches = collect(parts)
+    }
+  }
+  // A rare keyword is more diagnostic than a generic heading hit. Keep OR
+  // semantics for cross-domain tasks, and don't penalize missing vocabulary.
+  for (const match of matches) {
+    for (const hit of match.hits) match.score += Math.round(4 * Math.log2((1 + notes.length) / (1 + hit.frequency)))
+  }
+  matches.sort((a, b) => b.score - a.score || a.note.meta.id.localeCompare(b.note.meta.id))
+  const items = matches.slice(offset, offset + limit).map(match => excerpt(match, phrase))
+  return { ...paginate(matches, offset, limit), items }
 }
 
 async function readNote(root, { id, section, limit = 16384, offset = 0 }) {
@@ -162,7 +220,12 @@ async function readNote(root, { id, section, limit = 16384, offset = 0 }) {
   let content = text
   if (section !== undefined) {
     const selected = typeof section === 'string' && note.sections.find(h => h.name.toLowerCase() === section.trim().toLowerCase())
-    if (!selected) throw new Error(`Section not found in ${id}; read the note without a section to list headings`)
+    if (!selected) {
+      const names = note.sections.map(s => s.name)
+      const suggestions = names.slice(0, 12).join(' · ').slice(0, 800)
+      const more = names.length > 12 || suggestions.length === 800 ? ' … (omit section for all headings)' : ''
+      throw new Error(`Section not found in ${id}. ${suggestions ? `Available headings: ${suggestions}${more}` : 'No headings; omit section.'}`)
+    }
     content = text.slice(selected.start, selected.end)
   }
   return {

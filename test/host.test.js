@@ -92,7 +92,8 @@ test('routing follows the standalone symlink and never includes note text', asyn
   await writeFile(file, 'not a system prompt')
   process.env.DSH_HOME = home
   const hint = tools.knowledge_search.guidance.text
-  assert.match(hint(), /Before substantive/)
+  assert.match(hint(), /Before substantive technical work, use knowledge_search/)
+  assert.match(hint(), /knowledge_read for relevant sections/)
   const { mkdir } = await import('node:fs/promises')
   await mkdir(home)
   await symlink(file, join(home, 'AGENTS.md'))
