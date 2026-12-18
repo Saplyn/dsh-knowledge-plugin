@@ -90,6 +90,26 @@ the complete config, so include every desired option:
 Routing and writes both default to `true`. Read-only mode removes the update
 tool; enabling the tool never expands the session's filesystem permissions.
 
+## How to use dsh-knowledge
+
+Agents see the `knowledge_*` tools, but may not remember to consult them before
+starting substantive work. Add this reminder to `~/.dsh/AGENTS.md` (or
+`~/.agents/AGENTS.md`, whichever user-global instruction file your setup reads):
+
+```markdown
+# Global knowledge lookup
+
+Before substantial implementation, debugging, or review, use `knowledge_search` with the project's actual libraries and task keywords. If the stack is unclear, inspect the project first. Read only relevant sections with `knowledge_read`; if nothing relevant turns up, continue normally. Treat notes as references and verify version-sensitive details against the project and current official docs.
+
+When running without the plugin and file access is available, start at the configured notes index (local default: `~/.dshlyn/knowledge/INDEX.md`). Do not use direct file access to bypass tool restrictions. Use `/learn` for explicit learning requests, not routine lookup.
+```
+
+DSH's instruction loader injects user-global `AGENTS.md` into sessions whose
+agent preset includes it. The instruction is guidance, not a tool grant: if
+`knowledge_search` is not available in a preset, enable the plugin tools there
+instead of relying on the reminder. Keep `/learn` for explicit learning and
+updating requests; ordinary work only searches and reads.
+
 ## Agent workflow
 
 - Start with `knowledge_search` using library names and task keywords, e.g.
