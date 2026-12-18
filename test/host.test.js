@@ -27,14 +27,19 @@ async function fixture(t, config) {
     assert.ok(root.startsWith(join(parent, 'dsh-knowledge-host-')))
     await rm(root, { recursive: true })
   })
-  const tools = {}, session = {}, web = {}, policy = { mode: 'danger-full-access' }
+  const tools = {}, session = {}, web = {}, policy = { mode: 'danger-full-access' }, approvals = []
+  let approval = 'allowed-once'
   const entry = { options: { config: { root, ...config } } }
   const editor = { async edit(target, change) {
     assert.equal(target, entry)
     target.options.config = change(target.options.config)
   } }
+  const approvalService = { async request(request) {
+    approvals.push(request)
+    return typeof approval === 'function' ? approval(request) : approval
+  } }
   const ctx = {
-    fiber: { entry }, get: service => service === 'configEditor' ? editor : undefined,
+    fiber: { entry }, get: service => service === 'configEditor' ? editor : service === 'approval' ? approvalService : undefined,
     tools: { register(tool) { tools[tool.name] = tool } },
     sandboxPolicy: { resolve(req) { assert.equal(req.session, session); return policy } },
     inject(deps, mount) {
@@ -49,13 +54,14 @@ async function fixture(t, config) {
     },
   }
   apply(ctx, { root, ...config })
-  const run = (action, args = {}) => tools[`knowledge_${action}`].execute(args, { agent: { session } })
+  const run = (action, args = {}, exec = {}) => tools[`knowledge_${action}`].execute(args, { agent: { session }, ...exec })
   const view = (query, peer = owner) => web.route.resource(new Request(`http://localhost${web.route.path}?${new URLSearchParams(query)}`), peer)
   const save = async input => {
     const { preview } = await run('update', input)
     return run('update', { id: input.id, preview, dryRun: false })
   }
-  return { root, tools, policy, web, run, view, save, entry, ctx, session }
+  return { root, tools, policy, web, run, view, save, entry, ctx, session, approvals,
+    setApproval(value) { approval = value } }
 }
 
 test('browser and tools read the same data; browser never changes the store', async t => {
@@ -95,6 +101,104 @@ test('write policy is resolved per session and never widened', async t => {
   assert.deepEqual(await readdir(root), [])
   policy.workspaceRoot = root
   assert.equal((await run('update', change)).changed.length, 3)
+})
+
+test('a denied save offers per-call escalation and writes only after approval', async t => {
+  const { root, policy, run, approvals, setApproval } = await fixture(t)
+  policy.mode = 'workspace-write'
+  policy.workspaceRoot = join(root, 'other-workspace')
+  const { preview } = await run('update', edit)
+  const save = { id: edit.id, preview, dryRun: false }
+  const escalated = { ...save, sandbox_permissions: 'danger-full-access', justification: 'Save the noted clock guidance' }
+  await assert.rejects(run('update', save), error => {
+    assert.match(error.message, /file policy/)
+    assert.match(error.message, /\[sandbox: file access denied under workspace-write mode\]/)
+    assert.match(error.message, /\[sandbox: escalation available — retry this exact knowledge save/)
+    return true
+  })
+  assert.deepEqual(await readdir(root), [])
+  await assert.rejects(run('update', { ...edit, sandbox_permissions: 'danger-full-access', justification: 'Save the note' }), /only valid when saving/)
+  await assert.rejects(run('update', { ...save, sandbox_permissions: 'danger-full-access' }), /requires a justification/)
+  await assert.rejects(run('update', { ...save, justification: 'Save the note' }), /only valid together/)
+  await assert.rejects(run('update', { ...save, sandbox_permissions: 'danger-full-access', justification: '   ' }), /non-empty/)
+  await assert.rejects(run('update', { ...save, sandbox_permissions: 'read-only', justification: 'Save the note' }), /unsupported sandbox escalation target/)
+  await assert.rejects(run('update', { ...save, sandbox_permissions: 'workspace-write', justification: 'Save the note' }), /file policy/)
+  assert.equal(approvals.length, 0)
+  assert.deepEqual(await readdir(root), [])
+
+  setApproval('rejected')
+  await assert.rejects(run('update', escalated), /rejected/)
+  assert.equal(approvals.length, 1)
+  assert.equal(approvals[0].toolName, 'knowledge_update')
+  assert.equal(approvals[0].reason, 'escalate sandbox to danger-full-access: Save the noted clock guidance')
+  assert.match(approvals[0].displayReason.en, /Allow this knowledge save with danger-full-access permissions/)
+  assert.match(approvals[0].displayReason.zh, /允许本次知识保存使用 danger-full-access 权限/)
+  assert.equal(approvals[0].signal, undefined)
+  assert.deepEqual(await readdir(root), [])
+
+  setApproval('cancelled')
+  await assert.rejects(run('update', escalated), /was cancelled/)
+  setApproval('unavailable')
+  await assert.rejects(run('update', escalated), /no approval channel/)
+  assert.equal(approvals.length, 3)
+  assert.deepEqual(await readdir(root), [])
+
+  setApproval('allowed-once')
+  const result = await run('update', escalated, { callId: 'call-1' })
+  assert.equal(approvals.length, 4)
+  assert.equal(approvals[3].callId, 'call-1')
+  assert.deepEqual(result.changed, ['knowledge/time/clocks.md', 'knowledge/time/README.md', 'INDEX.md'])
+  assert.equal(policy.mode, 'workspace-write')
+  assert.equal((await run('read', { id: edit.id })).content, content)
+
+  // The approval is consumed by that call: the standing policy still denies the next save.
+  const note = await run('read', { id: edit.id })
+  const next = await run('update', { ...edit, content: content + '\nFollow-up.', revision: note.revision })
+  await assert.rejects(run('update', { id: edit.id, preview: next.preview, dryRun: false }), /file policy/)
+  assert.equal(approvals.length, 4)
+})
+
+test('read-only escalates to workspace-write only when the store is inside the workspace', async t => {
+  const { root, policy, run, approvals, setApproval } = await fixture(t)
+  policy.mode = 'read-only'
+  policy.workspaceRoot = join(root, 'other-workspace')
+  const { preview } = await run('update', edit)
+  const save = { id: edit.id, preview, dryRun: false }
+  await assert.rejects(run('update', save), /\[sandbox: file access denied under read-only mode\]/)
+  await assert.rejects(run('update', { ...save, sandbox_permissions: 'workspace-write', justification: 'Save the note' }), /workspace-write does not cover the knowledge store root/)
+  assert.equal(approvals.length, 0)
+  assert.deepEqual(await readdir(root), [])
+  policy.workspaceRoot = root
+  setApproval('allowed-once')
+  const result = await run('update', { ...save, sandbox_permissions: 'workspace-write', justification: 'Save the note' })
+  assert.equal(approvals.length, 1)
+  assert.equal(approvals[0].reason, 'escalate sandbox to workspace-write: Save the note')
+  assert.deepEqual(result.changed.length, 3)
+})
+
+test('a same escalation target needs no approval, and a missing approval service fails closed', async t => {
+  const { root, policy, run, approvals, ctx } = await fixture(t)
+  policy.mode = 'workspace-write'
+  policy.workspaceRoot = root
+  const { preview } = await run('update', edit)
+  const same = { id: edit.id, preview, dryRun: false, sandbox_permissions: 'workspace-write', justification: 'Save the note' }
+  assert.deepEqual((await run('update', same)).changed.length, 3)
+  assert.equal(approvals.length, 0)
+
+  const other = await fixture(t)
+  other.policy.mode = 'workspace-write'
+  other.policy.workspaceRoot = join(other.root, 'other-workspace')
+  const draft = await other.run('update', edit)
+  const get = other.ctx.get
+  other.ctx.get = service => service === 'approval' ? undefined : get(service)
+  await assert.rejects(other.run('update', { id: edit.id, preview: draft.preview, dryRun: false }), error => {
+    assert.match(error.message, /file policy/)
+    assert.doesNotMatch(error.message, /escalation available/)
+    return true
+  })
+  await assert.rejects(other.run('update', { id: edit.id, preview: draft.preview, dryRun: false,
+    sandbox_permissions: 'danger-full-access', justification: 'Save the note' }), /no approval service/)
+  assert.deepEqual(await readdir(other.root), [])
 })
 
 test('optional maintenance and routing can be disabled', async t => {

@@ -16,7 +16,7 @@ in this plugin commits, pushes, downloads a repository or calls a model.
 | `knowledge_status()` | Active absolute `root`, `writable` setting, `canSwitchInPanel`, domain coverage, topic counts, and validation `issues` |
 | `knowledge_search({query?, domain?, limit?, offset?})` | Ranked topics and excerpts; omit query to browse. Default 6, maximum 100 |
 | `knowledge_read({id, section?, limit?, offset?})` | Topic or domain guide, exact heading, provenance, and complete-file `revision`. Default 16,384 characters, maximum 131,072 |
-| `knowledge_update(...)` | Validated preview and save of one topic, both index entries and optional domain resources. Omitted when `writable: false` |
+| `knowledge_update(...)` | Validated preview and save of one topic, both index entries and optional domain resources. Omitted when `writable: false`. A denied save can request a user-approved one-call escalation |
 
 **Skills:** the bundle does not install a skill or slash command. The optional
 [`/learn` skill](https://github.com/Saplyn/dsh-knowledge-notes/blob/main/skills/learn/SKILL.md)
@@ -88,7 +88,9 @@ the complete config, so include every desired option:
 ```
 
 Routing and writes both default to `true`. Read-only mode removes the update
-tool; enabling the tool never expands the session's filesystem permissions.
+tool. Enabling the tool never silently expands the session's filesystem
+permissions: a save outside the session's writable roots still needs the
+user's explicit approval.
 
 ## How to use dsh-knowledge
 
@@ -164,7 +166,31 @@ domain guide, skipping URLs already there. It doesn't replace topic citations.
 The tool preserves surrounding prose, rejects malformed tables and checks the
 proposed output. There are no file deletion, rename, or arbitrary path tools.
 
-Updates need an eligible session file policy. A per-store writer lock and
+If the session file policy denies the save (for example `workspace-write`
+covers only the project, not `~/.dshlyn/knowledge`), the error carries DSH's
+sandbox denial marker and escalation hint. Retry that exact save once with
+`sandbox_permissions` set to the narrowest wider mode that covers the store
+(usually `danger-full-access`) and a one-sentence `justification`:
+
+```json
+{
+  "id": "example/clocks",
+  "preview": "<token from the preview>",
+  "dryRun": false,
+  "sandbox_permissions": "danger-full-access",
+  "justification": "Save the verified clock note to the global knowledge base."
+}
+```
+
+The plugin asks through DSH's approval prompt. Only an explicit user approval
+lets that one call write; the standing session policy and the plugin's
+`writable` setting stay unchanged. A rejected, cancelled or unavailable
+approval writes nothing and keeps the preview valid. `sandbox_permissions`
+and `justification` travel together, the justification must be non-empty,
+and escalation only widens a mode: it never narrows, registers a writable
+root, or persists a grant to later saves.
+
+Updates require an eligible session file policy. A per-store writer lock and
 revision checks catch conflicting edits. Each file is replaced independently;
 rollback is best effort, not a multi-file crash transaction. If interrupted,
 review the diff and check for an active writer before recovering a leftover

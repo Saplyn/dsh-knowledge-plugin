@@ -1,6 +1,6 @@
 {
   "name": "dsh-knowledge",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Browse and maintain a local Markdown knowledge base in DeepSeek Harness.",
   "repository": {
     "type": "git",

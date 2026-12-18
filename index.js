@@ -7,6 +7,15 @@ import { baseSettings, switchHandler, validateBase } from './lib/location.js'
 
 export const inject = ['tools', 'sandboxPolicy']
 
+const ESCALATION_TARGETS = ['workspace-write', 'danger-full-access']
+const WIDER_MODES = {
+  'read-only': ['workspace-write', 'danger-full-access'],
+  'workspace-write': ['danger-full-access'],
+}
+const sandboxPermissionsDescription = subject => `The narrowest wider sandbox mode for a one-shot retry of the exact ${subject} the sandbox just denied; the retry asks the user for approval.`
+const sandboxDenialMarker = mode => `[sandbox: file access denied under ${mode} mode]`
+const escalationHintMarker = subject => `[sandbox: escalation available — retry this exact ${subject} once with sandbox_permissions (the narrowest wider mode that suffices) + justification; the approval prompt asks the user]`
+
 const text = description => ({ type: 'string', description })
 const page = { offset: { type: 'integer', description: 'Start at nextOffset from the previous page.' } }
 const topic = text('Exact domain/topic ID without .md.')
@@ -32,7 +41,7 @@ const actions = {
     }, required: ['id'],
   },
   update: {
-    description: 'Preview a complete topic and automatic index edits. To save, send only id, preview and dryRun:false in this session. No Git actions.',
+    description: 'Preview a complete topic and automatic index edits. To save, send only id, preview and dryRun:false in this session; if the session file policy denies the save, retry with sandbox_permissions and justification so the user can approve a wider mode for that call. No Git actions.',
     properties: {
       id: topic,
       revision: text('For preview: full knowledge_read revision, or new to create.'),
@@ -45,6 +54,9 @@ const actions = {
       } },
       preview: text('For save: token from the latest dry run of this topic.'),
       dryRun: { type: 'boolean', description: 'Defaults to true. Set false only after reviewing changed paths.' },
+      sandbox_permissions: { type: 'string', enum: [...ESCALATION_TARGETS],
+        description: sandboxPermissionsDescription('knowledge save') },
+      justification: text('Required with sandbox_permissions: one sentence for the user explaining why this exact knowledge save needs the wider access. Use the language of the user’s current request.'),
     }, required: ['id'],
   },
 }
@@ -61,21 +73,83 @@ function validate(action, args) {
   }
 }
 
-// No writable-root registrations or sandbox escalations. Only use an existing
-// physical grant, and never interpret a relative path supplied by the agent.
-async function requireWrite(ctx, exec, root) {
+// Never register a writable root or change the standing policy. The write
+// check uses only existing grants unless the caller asks for the standard
+// one-call escalation (sandbox_permissions + justification), which asks the
+// user through ctx.approval before anything is written. Every generated path
+// stays below the canonical store root.
+async function canWrite(policy, root) {
+  if (policy.mode === 'danger-full-access') return true
+  if (policy.mode !== 'workspace-write') return false
+  for (const dir of [policy.workspaceRoot, ...(policy.additionalWritableRoots ?? [])]) {
+    if (!dir || !isAbsolute(dir) || await realpath(dir).catch(() => null) !== resolve(dir)) continue
+    const path = relative(dir, root)
+    if (path !== '..' && !path.startsWith(`..${sep}`) && !isAbsolute(path)) return true
+  }
+  return false
+}
+
+function denied(ctx, mode, detail) {
+  const hint = ctx.get?.('approval') !== undefined ? `\n${escalationHintMarker('knowledge save')}` : ''
+  return new Error(`The knowledge store is not writable under this session’s file policy${detail ? `: ${detail}` : ''}.\n${sandboxDenialMarker(mode)}${hint}`)
+}
+
+async function requireWrite(ctx, exec, root, policy) {
   const session = exec?.agent?.session
   if (!session) throw new Error('Saving knowledge requires a DSH session')
-  const { mode, workspaceRoot, additionalWritableRoots = [] } = ctx.sandboxPolicy.resolve({ session })
-  if (mode === 'danger-full-access') return
-  if (mode === 'workspace-write') {
-    for (const dir of [workspaceRoot, ...additionalWritableRoots]) {
-      if (!dir || !isAbsolute(dir) || await realpath(dir).catch(() => null) !== resolve(dir)) continue
-      const path = relative(dir, root)
-      if (path !== '..' && !path.startsWith(`..${sep}`) && !isAbsolute(path)) return
-    }
+  policy ??= ctx.sandboxPolicy.resolve({ session })
+  if (await canWrite(policy, root)) return
+  throw denied(ctx, policy.mode)
+}
+
+// One-call escalation in the same vocabulary as DSH's filesystem and bash
+// tools: a same or weaker target is a no-op, a strictly wider target needs
+// both fields and a non-empty justification, and only the user's allowed-once
+// answer grants it. Denied approvals write nothing and keep the preview draft.
+async function approvedPolicy(ctx, exec, toolName, args, root) {
+  const session = exec?.agent?.session
+  if (!session) throw new Error('Saving knowledge requires a DSH session')
+  const standing = ctx.sandboxPolicy.resolve({ session })
+  const requested = args.sandbox_permissions
+  let justification = args.justification
+  if (requested === undefined && justification?.trim() === '') justification = undefined
+  if (requested !== undefined && justification === undefined) throw new Error('invalid escalation: sandbox_permissions requires a justification')
+  if (justification !== undefined && requested === undefined) throw new Error('invalid escalation: justification is only valid together with sandbox_permissions')
+  if (justification !== undefined && justification.trim().length === 0) throw new Error('invalid justification: expected a non-empty sentence')
+  if (requested === undefined) return standing
+  if (!ESCALATION_TARGETS.includes(requested)) throw new Error(`unsupported sandbox escalation target "${requested}"`)
+  if (requested === standing.mode || (WIDER_MODES[requested] ?? []).includes(standing.mode)) return standing
+  if (!(WIDER_MODES[standing.mode] ?? []).includes(requested)) {
+    throw new Error(`unsupported sandbox escalation from "${standing.mode}" to "${requested}"`)
   }
-  throw new Error('The knowledge store is not writable under this session’s file policy')
+  const policy = { ...standing, mode: requested }
+  if (!await canWrite(policy, root)) throw denied(ctx, standing.mode, `${requested} does not cover the knowledge store root`)
+  const approval = ctx.get?.('approval')
+  if (!approval) throw new Error(`sandbox escalation to "${requested}" requires approval, but no approval service is composed`)
+  if (!exec.agent) throw new Error(`sandbox escalation to "${requested}" requires approval, but the call has no agent to route it through`)
+  const outcome = await approval.request({
+    agent: exec.agent,
+    toolName,
+    ...(exec.callId === undefined ? {} : { callId: exec.callId }),
+    reason: `escalate sandbox to ${requested}: ${justification}`,
+    displayReason: {
+      en: `Allow this knowledge save with ${requested} permissions: ${justification}`,
+      zh: `允许本次知识保存使用 ${requested} 权限：${justification}`,
+    },
+    ...(exec.signal === undefined ? {} : { signal: exec.signal }),
+  })
+  switch (outcome) {
+    case 'allowed-once': return policy
+    case 'rejected':
+      throw new Error(`the user rejected escalating this knowledge save to "${requested}"; it stays denied, so stop and explain instead of working around it`)
+    case 'cancelled':
+      exec.signal?.throwIfAborted()
+      throw new Error(`approval for escalating to "${requested}" was cancelled`)
+    case 'unavailable':
+      throw new Error(`sandbox escalation to "${requested}" requires approval, but no approval channel is available`)
+    default:
+      throw new Error(`sandbox escalation to "${requested}" returned an unknown approval outcome`)
+  }
 }
 
 // Keep the standalone router in charge during migration or rollback. Never
@@ -101,6 +175,9 @@ function maintenance(ctx, store) {
     const { id } = args
     if (args.dryRun !== false) {
       if (args.preview !== undefined || !args.revision || !args.content) throw new Error('Preview requires id, revision and complete content')
+      if (args.sandbox_permissions !== undefined || args.justification !== undefined) {
+        throw new Error('sandbox_permissions and justification are only valid when saving (dryRun:false)')
+      }
       await validateBase(store.root)
       const result = await store.run({ ...args, action: 'update', dryRun: true })
       exec.signal?.throwIfAborted()
@@ -111,14 +188,15 @@ function maintenance(ctx, store) {
       sessions.set(session, drafts)
       return { ...result, root: store.root }
     }
-    await requireWrite(ctx, exec, store.root)
     const draft = drafts.get(id)
     if (!draft || !args.preview || draft.token !== args.preview || draft.expires <= Date.now()) {
       throw new Error('No matching preview in this session and base; validate the topic again')
     }
-    if (Object.keys(args).some(key => !['id', 'preview', 'dryRun'].includes(key))) {
-      throw new Error('Save with only id, preview and dryRun:false. To change the draft, preview it again.')
+    if (Object.keys(args).some(key => !['id', 'preview', 'dryRun', 'sandbox_permissions', 'justification'].includes(key))) {
+      throw new Error('Save with only id, preview, dryRun:false, and the optional sandbox_permissions/justification pair. To change the draft, preview it again.')
     }
+    const policy = await approvedPolicy(ctx, exec, 'knowledge_update', args, store.root)
+    await requireWrite(ctx, exec, store.root, policy)
     drafts.delete(id)
     exec.signal?.throwIfAborted()
     const result = await store.run({ ...draft.args, action: 'update', preview: draft.token, dryRun: false })
