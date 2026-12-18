@@ -1,6 +1,7 @@
-# dsh-knowledge
+# dsh-knowledge-plugin
 
-Local Markdown knowledge for DeepSeek Harness. Open **Knowledge** in the Web
+`dsh-knowledge` is a DeepSeek Harness plugin for local Markdown knowledge.
+Open **Knowledge** in the Web
 sidebar to search, filter by domain, read sections and sources, inspect
 validation issues and switch knowledge bases. Notes are read-only in the
 browser. Agents can preview and save topics through a validated tool. Nothing
@@ -18,21 +19,22 @@ in this plugin commits, pushes, downloads a repository or calls a model.
 | `knowledge_update(...)` | Validated preview and save of one topic, both index entries and optional domain resources. Omitted when `writable: false` |
 
 **Skills:** the bundle does not install a skill or slash command. The optional
-[`/learn` skill](https://github.com/Saplyn/dsh-global-context/blob/main/skills/learn/SKILL.md)
+[`/learn` skill](https://github.com/Saplyn/dsh-knowledge-notes/blob/main/skills/learn/SKILL.md)
 is supplied by the knowledge repository. It directs research and calls these
 tools. Any later Git publication is a separate agent action governed by the
 user and the active store, not by this plugin.
 
 ## Install
 
-1. Clone or provide a trusted knowledge store such as
-   [dsh-global-context](https://github.com/Saplyn/dsh-global-context) at
+1. Clone the plugin and provide a trusted knowledge store such as
+   [dsh-knowledge-notes](https://github.com/Saplyn/dsh-knowledge-notes) at
    `~/.dshlyn/knowledge`. Keep it separate from this plugin checkout. Use your
    own fork if you plan to publish edits. On a fresh machine, for example:
 
    ```sh
+   git clone https://github.com/Saplyn/dsh-knowledge-plugin.git
    mkdir -p ~/.dshlyn ~/.dsh/skills
-   git clone https://github.com/Saplyn/dsh-global-context.git ~/.dshlyn/knowledge
+   git clone https://github.com/Saplyn/dsh-knowledge-notes.git ~/.dshlyn/knowledge
    # Optional, only if this skill isn't already linked:
    ln -s ~/.dshlyn/knowledge/skills/learn ~/.dsh/skills/learn
    ```
@@ -41,7 +43,8 @@ user and the active store, not by this plugin.
    the entire old checkout via a temporary sibling first, including `.git`,
    then retarget the existing skills and standalone router links. If your
    entire skills directory is already linked, don't add a nested link.
-2. In DSH Web, use **Plugins → Add plugin** and select this package directory.
+2. In DSH Web, use **Plugins → Add plugin** and select the `dsh-knowledge-plugin`
+   checkout, not the notes directory. The installed package name is `dsh-knowledge`.
    The checked-in client artifact is ready to use. Keep the checkout in place:
    a local installation links to it. This bundle targets DSH `0.3.0-rc.3`.
 3. Verify `knowledge_status` and the Knowledge panel. If you previously linked
