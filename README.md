@@ -1,16 +1,46 @@
 # dsh-knowledge
 
 Local Markdown knowledge for DeepSeek Harness. Open **Knowledge** in the Web
-sidebar to filter by domain, search, read sections and sources, and see index
-or metadata problems. The browser is read-only. The agent can maintain topics
-through a separate validated tool; nothing in this bundle commits or pushes.
+sidebar to search, filter by domain, read sections and sources, inspect
+validation issues and switch knowledge bases. Notes are read-only in the
+browser. Agents can preview and save topics through a validated tool. Nothing
+in this plugin commits, pushes, downloads a repository or calls a model.
+
+## What the bundle provides
+
+| Interface | Purpose |
+|---|---|
+| Knowledge panel | Read Markdown, jump to sections and sources, see verification dates, check the active path and select another base |
+| Assisted routing | Prompt agents to find relevant notes on demand; no automatic corpus injection |
+| `knowledge_status()` | Active absolute `root`, `writable` setting, `canSwitchInPanel`, domain coverage, topic counts, and validation `issues` |
+| `knowledge_search({query?, domain?, limit?, offset?})` | Ranked topics and excerpts; omit query to browse. Default 6, maximum 100 |
+| `knowledge_read({id, section?, limit?, offset?})` | Topic or domain guide, exact heading, provenance, and complete-file `revision`. Default 16,384 characters, maximum 131,072 |
+| `knowledge_update(...)` | Validated preview and save of one topic, both index entries and optional domain resources. Omitted when `writable: false` |
+
+**Skills:** the bundle does not install a skill or slash command. The optional
+[`/learn` skill](https://github.com/Saplyn/dsh-global-context/blob/main/skills/learn/SKILL.md)
+is supplied by the knowledge repository. It directs research and calls these
+tools. Any later Git publication is a separate agent action governed by the
+user and the active store, not by this plugin.
 
 ## Install
 
 1. Clone or provide a trusted knowledge store such as
    [dsh-global-context](https://github.com/Saplyn/dsh-global-context) at
-   `~/.dshlyn`. Keep it separate from this plugin checkout. Use your own fork
-   if you plan to publish edits. No automatic download or synchronization.
+   `~/.dshlyn/knowledge`. Keep it separate from this plugin checkout. Use your
+   own fork if you plan to publish edits. On a fresh machine, for example:
+
+   ```sh
+   mkdir -p ~/.dshlyn ~/.dsh/skills
+   git clone https://github.com/Saplyn/dsh-global-context.git ~/.dshlyn/knowledge
+   # Optional, only if this skill isn't already linked:
+   ln -s ~/.dshlyn/knowledge/skills/learn ~/.dsh/skills/learn
+   ```
+
+   Do not clone into the old store's topic directory. If migrating, move
+   the entire old checkout via a temporary sibling first, including `.git`,
+   then retarget the existing skills and standalone router links. If your
+   entire skills directory is already linked, don't add a nested link.
 2. In DSH Web, use **Plugins → Add plugin** and select this package directory.
    The checked-in client artifact is ready to use. Keep the checkout in place:
    a local installation links to it. This bundle targets DSH `0.3.0-rc.3`.
@@ -21,14 +51,41 @@ through a separate validated tool; nothing in this bundle commits or pushes.
    Start a fresh session. For rollback restore that symlink and disable the
    bundle. Markdown and Git history stay intact.
 
-### Configuration
+## Choose a knowledge base
 
-The `dsh-knowledge` Host row accepts `root` (existing absolute directory or
-`~/...`, default `~/.dshlyn`), `routing` (default `true`) and `writable`
-(default `true`). To customize it, use a DSH configuration override of that
-row. `writable: false` omits the update tool. The root must be a physical
-directory. The browser's read-only endpoint requires an authenticated DSH
-owner. Only use a store that should be readable across this profile.
+Open **Knowledge → Knowledge base**, enter an existing absolute or `~/...`
+directory, then **Switch base**. Select the checkout containing `INDEX.md`
+and `knowledge/`, **not** its inner `knowledge/` folder. A deliberately empty
+directory is also supported: the first save creates the indexes. Use a
+physical path, not a symlink. Select **Use default → Switch base** to reset.
+
+The profile owner selects the base, not the agent. A switch grants all sessions
+in this profile access to the selected notes. It does not move files, follow a
+remote, or replace the separately linked skill. Refresh other tabs and restart
+any in-progress learning from `knowledge_status`. Old previews cannot be used
+in the new base. Existing conversation history is not erased by switching.
+
+Resolution order, highest priority first:
+
+1. The persisted DSH `dsh-knowledge` row's `root` (set by the panel).
+2. `DSH_KNOWLEDGE_ROOT` in the environment of the DSH process, e.g.
+   `DSH_KNOWLEDGE_ROOT="$HOME/notes/work" dsh web` when launching it.
+3. `~/.dshlyn/knowledge`.
+
+The panel uses DSH's configuration editor. For setups without the editor,
+use the environment variable or a DSH profile override. An override replaces
+the complete config, so include every desired option:
+
+```yaml
+- id: dsh-knowledge
+  config:
+    root: '~/notes/work'
+    routing: true
+    writable: false
+```
+
+Routing and writes both default to `true`. Read-only mode removes the update
+tool; enabling the tool never expands the session's filesystem permissions.
 
 ## Agent workflow
 
@@ -44,11 +101,45 @@ owner. Only use a store that should be readable across this profile.
   Optional `section` selects a heading, including nested content. A miss lists
   up to 12 available headings so you can retry without loading the whole note. Use
   `nextOffset` for more. Compare `appliesTo` and `verified` with current facts.
-- `knowledge_update` validates one complete topic. Pass `revision` from a
-  fresh full read (or `"new"`), `id` and Markdown `content`. **Defaults to a
-  dry run.** To write, repeat the same request with `dryRun: false` and the
-  original revision. Supply `summary` and `covers` to replace the topic and
-  domain index descriptions. These are complete cells, not additions.
+- Before writing, check `knowledge_status`. Use the plugin, not hand edits,
+  for notes and indexes. If it cannot write, report the reason instead of
+  working around it. Verify the saved note and check for new issues afterward.
+
+### Preview and save
+
+Use the original full-file revision from `knowledge_read` or `"new"` for a
+new topic. Preview is the default. Here is an illustrative tool call:
+
+```json
+{
+  "id": "example/clocks",
+  "revision": "new",
+  "content": "# Clocks\n\n> Last verified: 2026-12-17 · Applies to: any · Status: needs-recheck\n> Sources: [Example](https://example.org/)\n\nUse a monotonic clock to measure elapsed time.\n",
+  "summary": "Measuring durations",
+  "covers": "Clocks, timestamps and elapsed time",
+  "resources": [{"title":"Example", "url":"https://example.org/"}],
+  "dryRun": true
+}
+```
+
+Check the returned `root` and `changed` paths. Nothing is written yet. If
+changes are intended, call `knowledge_update` again **in the same session**:
+
+```json
+{"id":"example/clocks", "preview":"<token from the preview>", "dryRun":false}
+```
+
+Do not resend content. The plugin keeps up to four drafts per session in
+memory for 30 minutes. A newer preview of the same topic replaces the old one.
+Reloads, switching bases, and changes to either index or the topic invalidate
+the save. On conflict, read the current files and preview again. Process a
+multi-topic lesson sequentially; link targets must exist before saving.
+
+`summary` and `covers` replace **complete** index cells. Omit them to retain
+existing descriptions. `resources` adds up to 20 named HTTP(S) links to the
+domain guide, skipping URLs already there. It doesn't replace topic citations.
+The tool preserves surrounding prose, rejects malformed tables and checks the
+proposed output. There are no file deletion, rename, or arbitrary path tools.
 
 Updates need an eligible session file policy. A per-store writer lock and
 revision checks catch conflicting edits. Each file is replaced independently;

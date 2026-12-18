@@ -4,6 +4,13 @@ function createKnowledgeBrowser(React, ctx, request) {
   const namespace = 'dsh-knowledge.browser'
   const en = {
     title: 'Knowledge', search: 'Search topics and notes', domain: 'Filter by domain', all: 'All domains',
+    base: 'Knowledge base', activeBase: 'Active directory', basePath: 'Checkout directory',
+    baseHelp: 'Choose a trusted folder containing INDEX.md and knowledge/, or an empty folder. Use an absolute or ~/ path. This changes /learn and note access for every session in this profile. No files are moved.',
+    pendingDefault: 'Select Switch base to use the default: {root}',
+    automatic: 'Use default', apply: 'Switch base', saving: 'Switching…', close: 'Close',
+    readOnly: 'Read-only', editable: 'Agent edits subject to session permissions',
+    noEditor: 'This profile cannot save settings. Set DSH_KNOWLEDGE_ROOT before starting DSH.',
+    switched: 'Active knowledge base: {root}',
     domains: 'Browse by domain', guide: 'Domain guide', topics: 'Topics', count: '{n} topics', one: '1 topic',
     refresh: 'Refresh', health: 'Validation issues ({n})', healthy: 'No validation issues',
     loading: 'Loading…', failed: 'Could not load knowledge', retry: 'Try again',
@@ -18,6 +25,13 @@ function createKnowledgeBrowser(React, ctx, request) {
   }
   const zh = {
     title: '知识库', search: '搜索主题和笔记', domain: '按领域筛选', all: '全部领域',
+    base: '知识库设置', activeBase: '当前目录', basePath: '仓库目录',
+    baseHelp: '选择包含 INDEX.md 和 knowledge/ 的可信目录，或一个空目录。使用绝对路径或 ~/ 路径。切换会改变此配置中所有会话的 /learn 及笔记访问目录，不会移动文件。',
+    pendingDefault: '点击「切换知识库」以使用默认目录：{root}',
+    automatic: '使用默认值', apply: '切换知识库', saving: '切换中…', close: '关闭',
+    readOnly: '只读', editable: '智能体写入受会话权限限制',
+    noEditor: '当前配置不支持保存设置。请在启动 DSH 前设置 DSH_KNOWLEDGE_ROOT。',
+    switched: '当前知识库：{root}',
     domains: '按领域浏览', guide: '领域指南', topics: '主题', count: '{n} 个主题', one: '1 个主题',
     refresh: '刷新', health: '校验问题（{n}）', healthy: '未发现校验问题',
     loading: '加载中…', failed: '无法加载知识库', retry: '重试',
@@ -52,6 +66,14 @@ function createKnowledgeBrowser(React, ctx, request) {
   .dsk-browser .kb-top, .dsk-browser .kb-tools, .dsk-browser .kb-line { display:flex; gap:10px; align-items:center; min-width:0 }
   .dsk-browser .kb-top { padding:12px 20px; flex:none; border-bottom:1px solid var(--kb-line) }
   .dsk-browser .kb-top h1 { margin:0 auto 0 0; font-size:18px; font-weight:600; letter-spacing:-.02em }
+  .dsk-browser .kb-settings { flex:none; max-height:55%; padding:14px 20px; border-bottom:1px solid var(--kb-line); background:var(--kb-layer); overflow:auto }
+  .dsk-browser .kb-settings form { display:grid; gap:8px; max-width:700px; margin:0 auto }
+  .dsk-browser .kb-settings .kb-line { flex-wrap:wrap; gap:6px }
+  .dsk-browser .kb-settings .kb-field { background:var(--kb-bg); outline-offset:2px }
+  .dsk-browser .kb-settings code { user-select:text; font-size:13px }
+  .dsk-browser .kb-settings .kb-apply { border:1px solid var(--kb-accent); color:var(--kb-accent); font-weight:600 }
+  .dsk-browser .kb-settings .kb-apply:focus-visible { outline-offset:2px }
+  .dsk-browser .kb-root { padding:5px 20px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:none; user-select:text; border-bottom:1px solid var(--kb-line) }
   .dsk-browser .kb-dim { color:var(--kb-dim); font-size:12px }
   .dsk-browser .kb-icon { width:16px; height:16px; flex:none; vertical-align:middle }
   .dsk-browser .kb-btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:32px; border-radius:8px; padding:5px 9px; font-size:13px; white-space:nowrap }
@@ -136,6 +158,7 @@ function createKnowledgeBrowser(React, ctx, request) {
   `
 
   const paths = {
+    base: 'M10 4H3a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h18a1 1 0 0 0 1-1V8a1 1 0 0 0-1-1h-9l-2-3ZM2 10h20',
     search: 'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0m-2 5 6 6',
     refresh: 'M20 5v5h-5M4 19v-5h5M4 10a8 8 0 0 1 15.5-1M20 14a8 8 0 0 1-15.5 1',
     left: 'm15 6-6 6 6 6', right: 'm9 6 6 6-6 6',
@@ -336,10 +359,56 @@ function createKnowledgeBrowser(React, ctx, request) {
         changed || error ? failure(changed ? t('changed') : error, retry) : !data && loading()))
   }
 
+  // Directory selection is independent of the catalog: it must remain usable
+  // even if a previous checkout has moved or its index cannot be loaded.
+  function BaseSettings({ close, onSwitch, saving, setSaving }) {
+    const [reload, setReload] = useState(0)
+    const { data, error } = useRemote({ action: 'settings' }, reload)
+    const [draft, setDraft] = useState(null)
+    const field = useRef(null)
+    const [message, setMessage] = useState(null)
+    const value = draft ?? data?.configuredRoot ?? ''
+    useEffect(() => { if (message && data && !saving) field.current?.focus() }, [message, data, saving])
+    async function submit(event) {
+      event.preventDefault()
+      if (saving || !data?.canSwitch || value === data.configuredRoot) return
+      setMessage(null)
+      setSaving(true)
+      try {
+        const result = await request({ action: 'switch', root: value, expectedRoot: data.root })
+        onSwitch(result.root)
+      } catch (e) {
+        setMessage(String(e?.message || e))
+        setReload(n => n + 1)
+      } finally { setSaving(false) }
+    }
+    return h('section', { className: 'kb-settings', 'aria-label': t('base'), id: 'dsk-location' },
+      error ? failure(error, () => setReload(n => n + 1)) : !data ? loading() :
+        h('form', { onSubmit: submit, 'aria-busy': saving },
+          h('div', null, t('activeBase'), ': ', h('code', null, data.root)),
+          h('div', { className: 'kb-dim' }, t(data.writable ? 'editable' : 'readOnly')),
+          h('label', { htmlFor: 'dsk-base-path' }, t('basePath')),
+          h('input', { id: 'dsk-base-path', type: 'text', className: 'kb-field', maxLength: 4096,
+            ref: field, value, placeholder: data.defaultRoot, disabled: saving || !data.canSwitch, spellCheck: false,
+            'aria-describedby': message ? 'dsk-base-help dsk-base-error' : 'dsk-base-help',
+            onChange: e => { setDraft(e.target.value); setMessage(null) } }),
+          h('div', { className: 'kb-dim', id: 'dsk-base-help' }, t(data.canSwitch ? 'baseHelp' : 'noEditor')),
+          value === '' && data.configuredRoot && h('div', { role: 'status' }, t('pendingDefault', { root: data.defaultRoot })),
+          message && h('div', { role: 'alert', id: 'dsk-base-error', className: 'kb-warn' }, message),
+          h('div', { className: 'kb-line' },
+            h('button', { className: 'kb-btn kb-apply', type: 'submit', disabled: saving || !data.canSwitch || data.configuredRoot === value }, t(saving ? 'saving' : 'apply')),
+            h('button', { className: 'kb-btn kb-border', type: 'button', disabled: saving || !data.canSwitch || !value,
+              onClick: () => { setDraft(''); setMessage(null) } }, t('automatic')),
+            h('button', { className: 'kb-btn', type: 'button', disabled: saving, onClick: close }, t('close')))))
+  }
+
   return function KnowledgeBrowser() {
     React.useSyncExternalStore(subscribe, snapshot, snapshot)
     const [refresh, setRefresh] = useState(0)
     const [issuesOpen, setIssuesOpen] = useState(false)
+    const [settingsOpen, setSettingsOpen] = useState(false)
+    const [saving, setSaving] = useState(false)
+    const settingsButton = useRef(null)
     const [domain, setDomain] = useState('')
     const [query, setQuery] = useState('')
     const [offset, setOffset] = useState(0)
@@ -358,6 +427,16 @@ function createKnowledgeBrowser(React, ctx, request) {
       pageTarget.current = null
     }, [results.data, results.error, offset])
     const retry = () => { setRefresh(n => n + 1); setOffset(0) }
+    const closeSettings = () => { setSettingsOpen(false); requestAnimationFrame(() => settingsButton.current?.focus()) }
+    function switched() {
+      pageTarget.current = null
+      setIssuesOpen(false)
+      setDomain('')
+      setQuery('')
+      navigate(null)
+      retry()
+      closeSettings()
+    }
     const choose = value => { setDomain(value); setOffset(0); navigate(null) }
     const clear = () => { setQuery(''); choose(''); search.current?.focus() }
     function close() {
@@ -416,12 +495,19 @@ function createKnowledgeBrowser(React, ctx, request) {
     return h('section', { className: 'dsk-browser', 'aria-label': t('title') },
       h('style', null, styles),
       h('div', { className: 'kb-top' }, h('h1', null, t('title')),
+        h('button', { type: 'button', className: 'kb-btn kb-border', ref: settingsButton,
+          'aria-expanded': settingsOpen, 'aria-controls': settingsOpen ? 'dsk-location' : undefined,
+          'aria-label': t('base'), title: t('base'), disabled: saving, onClick: () => setSettingsOpen(v => !v) },
+        icon('base'), h('span', { className: 'kb-wide' }, t('base'))),
         status.data && (issues.length ? h('button', { className: 'kb-btn', type: 'button', 'aria-expanded': issuesOpen,
           onClick: () => setIssuesOpen(open => !open), 'aria-label': t('health', { n: issues.length }) },
         icon('warn', 'kb-warn'), h('span', { className: 'kb-wide' }, t('health', { n: issues.length }))) :
           h('span', { className: 'kb-line kb-dim', title: t('healthy') }, icon('check', 'kb-ok'), h('span', { className: 'kb-wide' }, t('healthy')))),
         h('button', { type: 'button', className: 'kb-btn kb-border', onClick: retry, disabled: !status.data && !status.error,
           'aria-label': t('refresh'), title: t('refresh') }, icon('refresh'), h('span', { className: 'kb-wide' }, t('refresh')))),
+      settingsOpen && h(BaseSettings, { close: closeSettings, onSwitch: switched, saving, setSaving }),
+      !settingsOpen && status.data?.root && h('div', { className: 'kb-root kb-dim', role: 'status', title: status.data.root },
+        t('switched', { root: status.data.root })),
       issuesOpen && issues.length > 0 && h('ul', { className: 'kb-issues' }, issues.map((issue, i) => h('li', { key: i }, issue))),
       pane)
   }

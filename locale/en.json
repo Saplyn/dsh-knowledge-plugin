@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Knowledge",
-    "description": "Open Knowledge in the sidebar to search local Markdown notes, browse sources and check the indexes. Agents can look up sections and validate or save note edits. No automatic Git publication. Restore standalone routing before disabling the plugin."
+    "description": "Open Knowledge in the sidebar to search local Markdown and select a trusted knowledge base for all sessions in this profile. Agent tools preview and save notes with their index entries. No Git publication. The optional /learn skill comes from your store."
   }
 }

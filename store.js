@@ -1,6 +1,6 @@
 import { isAbsolute, resolve } from 'node:path'
 import { checkRoot, checkSize, commit, list, read, withWriter } from './lib/files.js'
-import { indexTable, parseNote, revision, slug } from './lib/markdown.js'
+import { addResources, indexTable, parseNote, revision, slug } from './lib/markdown.js'
 
 const valid = value => typeof value === 'string' && value.length <= 100 && slug.test(value)
 const INDEX = '# Knowledge index\n\n| Domain | Covers | Entry point |\n|---|---|---|\n'
@@ -253,18 +253,30 @@ async function update(root, request) {
   const rootTable = indexTable(index ?? INDEX, 'domains')
   const existing = rootTable.entries.get(domain)
   if (existing && !existing.row[2].includes(`(${readme})`)) throw new Error(`Correct the ${domain} link in INDEX.md before updating`)
+  const topicText = domainTable.upsert(topic, summary, note.meta.title)
+  const guide = addResources(topicText, request.resources)
+  const directory = rootTable.upsert(domain, covers, note.meta.title)
+  const topicRow = indexTable(guide, 'topics').entries.get(topic)?.row
+  const domainRow = indexTable(directory, 'domains').entries.get(domain)?.row
+  if (!topicRow?.[1] || !domainRow?.[1] || !domainRow[2].includes(`(${readme})`)) {
+    throw new Error('Invalid index output; check the title, summary and domain coverage')
+  }
   const pending = [
     { file, before, after: content },
-    { file: readme, before: original, after: domainTable.upsert(topic, summary, note.meta.title) },
-    { file: 'INDEX.md', before: index, after: rootTable.upsert(domain, covers, note.meta.title) },
+    { file: readme, before: original, after: guide },
+    { file: 'INDEX.md', before: index, after: directory },
   ]
   for (const change of pending) checkSize(change.after)
   for (const target of note.targets) {
     if (!pending.some(change => change.file === target) && await read(root, target) === null) throw new Error(`${id}: missing link target ${target}`)
   }
+  // Recomputed under the writer lock on save. Even an index-only change by
+  // another session invalidates a draft instead of overwriting its wording.
+  const preview = revision(JSON.stringify([root, id, pending.map(c => [c.file, c.before, c.after])]))
+  if (request.preview !== undefined && request.preview !== preview) throw new Error('Preview conflict; validate again')
   const changes = pending.filter(c => c.before !== c.after)
   if (changes.length && !dryRun) await commit(root, domain, changes)
-  return { id, changed: changes.map(c => c.file), revision: revision(content), dryRun }
+  return { id, changed: changes.map(c => c.file), revision: revision(content), dryRun, preview }
 }
 
 export class KnowledgeStore {

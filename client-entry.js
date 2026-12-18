@@ -23,10 +23,15 @@ window.__ModuleLoader__.load({
         }))
         const t = ctx.locale.bind(id)
         async function request(args) {
+          const switching = args.action === 'switch'
           const params = new URLSearchParams()
-          for (const [name, value] of Object.entries(args)) if (value !== undefined) params.set(name, String(value))
-          const response = await fetch(`/dsh-knowledge/notes?${params}`, {
+          if (!switching) for (const [name, value] of Object.entries(args)) if (value !== undefined) params.set(name, String(value))
+          const response = await fetch(switching ? '/dsh-knowledge/base' : `/dsh-knowledge/notes?${params}`, {
             credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(15000),
+            ...(switching && {
+              method: 'POST', headers: { 'Content-Type': 'application/json', 'X-DSH-Knowledge': 'switch' },
+              body: JSON.stringify({ root: args.root, expectedRoot: args.expectedRoot }),
+            }),
           })
           if (!response.headers.get('content-type')?.includes('application/json')) throw new Error(t('unavailable'))
           const result = await response.json()

@@ -69,6 +69,46 @@ test('both index styles preserve titles, extra tables, prose and CRLF', async t 
   }
 })
 
+test('domain resources preserve authored prose, deduplicate URLs and maintain both indexes', async t => {
+  const { run, put, get } = await fixture(t)
+  const file = 'knowledge/web/README.md'
+  await put(file, `# Web\r\n\r\n[Home](https://example.org/)\r\n\r\n${topicIndex.replaceAll('\n', '\r\n')}\r\n## Further reading\r\n\r\nKeep me.\r\n`)
+  await put('knowledge/web/vue.md', note('Vue'))
+  await put('INDEX.md', rootIndex)
+  const input = { action: 'update', id: 'web/vite', content: note('Vite'), revision: 'new',
+    summary: 'Build tools', covers: 'Vue, Vite, tools', resources: [
+      { title: 'Already present', url: 'https://example.org' },
+      { title: 'Guide', url: 'https://vite.dev/guide/' },
+      { title: 'Duplicate', url: 'https://vite.dev/guide/' },
+    ] }
+  const { preview, changed } = await run({ ...input, dryRun: true })
+  assert.equal(changed.length, 3)
+  assert.doesNotMatch(await get(file), /Build tools/)
+  const { revision } = await run({ ...input, preview, dryRun: false })
+  const text = await get(file)
+  assert.match(text, /Keep me\.\r\n\r\n## Additional resources\r\n\r\n- \[Guide\]/)
+  assert.doesNotMatch(text, /Already present|Duplicate|(?<!\r)\n/)
+  assert.match(await get('INDEX.md'), /Vue, Vite, tools/)
+  assert.match(text, /Build tools/)
+  assert.deepEqual((await run({ ...input, revision })).changed, [])
+  await run({ ...input, revision, resources: [{ title: 'Extra', url: 'https://example.org/doc(a)' }] })
+  const updated = await get(file)
+  assert.equal(updated.split('## Additional resources').length, 2)
+  assert.match(updated, /doc%28a%29/)
+  assert.deepEqual((await run({ action: 'status' })).issues, [])
+})
+
+test('refuse unusable resources, bodyless topics and malformed auto indexes', async t => {
+  const { run, root } = await fixture(t)
+  const input = { action: 'update', id: 'web/new', content: note('Test'), revision: 'new' }
+  for (const resources of [[], [{ title: 'x', url: 'file:///example' }], [{ title: 'bad](link)', url: 'https://example.org' }],
+    [{ title: 'x', url: 'https://user:pwd@example.org' }], [{ title: 'x', url: 'https://example.org', bad: true }]]) {
+    await assert.rejects(run({ ...input, resources }), /resource/)
+  }
+  await assert.rejects(run({ ...input, content: note('Blank', '') }), /body/)
+  assert.deepEqual(await readdir(root), [])
+})
+
 test('read nested sections, skip fenced headings and paginate without changing revisions', async t => {
   const { run, put } = await fixture(t)
   const id = 'web/vue'
