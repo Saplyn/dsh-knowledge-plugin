@@ -15,7 +15,7 @@
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
-  "files": ["index.js", "store.js", "lib", "client.js", "cordis.patch.yml", "locale/*.json", "icon.svg"],
+  "files": ["index.js", "store.js", "lib", "skills", "client.js", "cordis.patch.yml", "locale/*.json", "icon.svg"],
   "scripts": {
     "build": "node build.js && node --check client.js",
     "test": "node --test test/*.test.js"

@@ -17,12 +17,13 @@ in this plugin commits, pushes, downloads a repository or calls a model.
 | `knowledge_search({query?, domain?, limit?, offset?})` | Ranked topics and excerpts; omit query to browse. Default 6, maximum 100 |
 | `knowledge_read({id, section?, limit?, offset?})` | Topic or domain guide, exact heading, provenance, and complete-file `revision`. Default 16,384 characters, maximum 131,072 |
 | `knowledge_update(...)` | Validated preview and save of one topic, both index entries and optional domain resources. Omitted when `writable: false`. A denied save can request a user-approved one-call escalation |
+| `learn` skill | `/learn` starts the research workflow that calls these tools; a project, custom, or user skill named `learn` overrides the bundled copy |
 
-**Skills:** the bundle does not install a skill or slash command. The optional
-[`/learn` skill](https://github.com/Saplyn/dsh-knowledge-notes/blob/main/skills/learn/SKILL.md)
-is supplied by the knowledge repository. It directs research and calls these
-tools. Any later Git publication is a separate agent action governed by the
-user and the active store, not by this plugin.
+**Skills:** the bundle registers `/learn` as a bundled skill. It directs
+research and calls these tools. A skill named `learn` in a project, custom, or
+user skill root takes precedence over the bundled copy. Any later Git
+publication is a separate agent action governed by the user and the active
+store, not by this plugin.
 
 ## Install
 
@@ -33,26 +34,24 @@ user and the active store, not by this plugin.
 
    ```sh
    git clone https://github.com/Saplyn/dsh-knowledge-plugin.git
-   mkdir -p ~/.dshlyn ~/.dsh/skills
+   mkdir -p ~/.dshlyn
    git clone https://github.com/Saplyn/dsh-knowledge-notes.git ~/.dshlyn/knowledge
-   # Optional, only if this skill isn't already linked:
-   ln -s ~/.dshlyn/knowledge/skills/learn ~/.dsh/skills/learn
    ```
 
    Do not clone into the old store's topic directory. If migrating, move
    the entire old checkout via a temporary sibling first, including `.git`,
-   then retarget the existing skills and standalone router links. If your
-   entire skills directory is already linked, don't add a nested link.
+   then retarget any existing standalone router links. The bundle supplies
+   `/learn`; no `~/.dsh/skills` link is needed.
 2. In DSH Web, use **Plugins → Add plugin** and select the `dsh-knowledge-plugin`
    checkout, not the notes directory. The installed package name is `dsh-knowledge`.
    The checked-in client artifact is ready to use. Keep the checkout in place:
    a local installation links to it. This bundle targets DSH `0.3.0-rc.3`.
 3. Verify `knowledge_status` and the Knowledge panel. If you previously linked
    `~/.dsh/AGENTS.md` to the store's router, move **only that symlink** aside
-   after checking its target. Leave unrelated global instructions alone. Keep
-   the store's `learn` skill wired separately; it owns research and publication.
-   Start a fresh session. For rollback restore that symlink and disable the
-   bundle. Markdown and Git history stay intact.
+   after checking its target. Leave unrelated global instructions alone. Remove
+   any older `~/.dsh/skills` or `~/.dsh/skills/learn` link to the store so the
+   bundled skill is used. Start a fresh session. For rollback restore that
+   symlink and disable the bundle. Markdown and Git history stay intact.
 
 ## Choose a knowledge base
 
@@ -64,9 +63,9 @@ physical path, not a symlink. Select **Use default → Switch base** to reset.
 
 The profile owner selects the base, not the agent. A switch grants all sessions
 in this profile access to the selected notes. It does not move files, follow a
-remote, or replace the separately linked skill. Refresh other tabs and restart
-any in-progress learning from `knowledge_status`. Old previews cannot be used
-in the new base. Existing conversation history is not erased by switching.
+remote, or install store-side skills. Refresh other tabs and restart any
+in-progress learning from `knowledge_status`. Old previews cannot be used in
+the new base. Existing conversation history is not erased by switching.
 
 Resolution order, highest priority first:
 

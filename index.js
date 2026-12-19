@@ -4,6 +4,7 @@ import { realpath } from 'node:fs/promises'
 import { realpathSync } from 'node:fs'
 import { KnowledgeStore } from './store.js'
 import { baseSettings, switchHandler, validateBase } from './lib/location.js'
+import { registerKnowledgeSkills } from './lib/skill.js'
 
 export const inject = ['tools', 'sandboxPolicy']
 
@@ -276,6 +277,7 @@ export function apply(ctx, config = {}) {
     if (action === 'update' && !writable) continue
     ctx.tools.register(tool(ctx, store, action, routing, update))
   }
+  ctx.inject(['skills'], registerKnowledgeSkills)
   ctx.inject(['webServer'], web => {
     web.effect(() => web.webServer.register({
       path: '/dsh-knowledge/notes', kind: 'exact', auth: 'required', resource: resource(store, settings),

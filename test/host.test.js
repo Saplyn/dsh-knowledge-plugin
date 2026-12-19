@@ -27,7 +27,7 @@ async function fixture(t, config) {
     assert.ok(root.startsWith(join(parent, 'dsh-knowledge-host-')))
     await rm(root, { recursive: true })
   })
-  const tools = {}, session = {}, web = {}, policy = { mode: 'danger-full-access' }, approvals = []
+  const tools = {}, session = {}, web = {}, policy = { mode: 'danger-full-access' }, approvals = [], providers = []
   let approval = 'allowed-once'
   const entry = { options: { config: { root, ...config } } }
   const editor = { async edit(target, change) {
@@ -38,19 +38,30 @@ async function fixture(t, config) {
     approvals.push(request)
     return typeof approval === 'function' ? approval(request) : approval
   } }
+  const skills = { registerProvider(create) {
+    providers.push(create({ signal: new AbortController().signal, invalidate() {} }))
+    return () => {}
+  } }
   const ctx = {
     fiber: { entry }, get: service => service === 'configEditor' ? editor : service === 'approval' ? approvalService : undefined,
     tools: { register(tool) { tools[tool.name] = tool } },
     sandboxPolicy: { resolve(req) { assert.equal(req.session, session); return policy } },
     inject(deps, mount) {
-      assert.deepEqual(deps, ['webServer'])
-      mount({ effect: start => t.after(start()), webServer: {
-        register(route) {
-          const key = route.resource ? 'route' : 'settings'
-          web[key] = route
-          return () => { delete web[key] }
-        },
-      } })
+      if (deps.includes('webServer')) {
+        assert.deepEqual(deps, ['webServer'])
+        mount({ effect: start => t.after(start()), webServer: {
+          register(route) {
+            const key = route.resource ? 'route' : 'settings'
+            web[key] = route
+            return () => { delete web[key] }
+          },
+        } })
+      } else if (deps.includes('skills')) {
+        assert.deepEqual(deps, ['skills'])
+        mount({ skills })
+      } else {
+        throw new Error(`unexpected inject dependencies: ${deps.join(', ')}`)
+      }
     },
   }
   apply(ctx, { root, ...config })
@@ -60,7 +71,7 @@ async function fixture(t, config) {
     const { preview } = await run('update', input)
     return run('update', { id: input.id, preview, dryRun: false })
   }
-  return { root, tools, policy, web, run, view, save, entry, ctx, session, approvals,
+  return { root, tools, policy, web, run, view, save, entry, ctx, session, approvals, providers,
     setApproval(value) { approval = value } }
 }
 
@@ -330,4 +341,26 @@ test('reset selects the launch default and preserves unrelated config', async t 
   assert.deepEqual(await settings.switchTo({ root: '', expectedRoot: root }), { root: other.root })
   assert.deepEqual(entry.options.config, { routing: false, writable: false })
   assert.equal(baseSettings(ctx, entry.options.config).root, other.root)
+})
+
+test('registers the bundled learn skill below project, custom, and user skills', async t => {
+  const { providers } = await fixture(t)
+  assert.equal(providers.length, 1)
+  const [provider] = providers
+  assert.equal(provider.name, 'dsh-knowledge')
+  const [candidate] = await provider.list({})
+  assert.equal(candidate.name, 'learn')
+  assert.equal(candidate.source, 'bundled')
+  assert.equal(candidate.provider, 'dsh-knowledge')
+  assert.equal(candidate.rank, 600)
+  assert.deepEqual(candidate.invocation, { modelInvocable: true, userInvocable: true })
+  assert.match(candidate.description, /knowledge store/)
+  assert.match(candidate.path, /skills[\\/]learn[\\/]SKILL\.md$/)
+  const learn = await provider.get(candidate, {})
+  assert.equal(learn.name, 'learn')
+  assert.equal(learn.source, 'bundled')
+  assert.match(learn.content, /^# Learn/u)
+  assert.match(learn.content, /knowledge_update/u)
+  assert.doesNotMatch(learn.content, /^---/u)
+  assert.doesNotMatch(learn.content, /\.\.\/\.\.\/knowledge/u)
 })
