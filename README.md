@@ -18,12 +18,13 @@ in this plugin commits, pushes, downloads a repository or calls a model.
 | `knowledge_read({id, section?, limit?, offset?})` | Topic or domain guide, exact heading, provenance, and complete-file `revision`. Default 16,384 characters, maximum 131,072 |
 | `knowledge_update(...)` | Validated preview and save of one topic, both index entries and optional domain resources. Omitted when `writable: false`. A denied save can request a user-approved one-call escalation |
 | `learn` skill | `/learn` starts the research workflow that calls these tools; a project, custom, or user skill named `learn` overrides the bundled copy |
+| `recall` skill | `/recall` can be embedded in a larger request (for example `implement X, /recall rust notes`) and reads relevant notes for that task without saving; a project, custom, or user skill named `recall` overrides the bundled copy |
 
-**Skills:** the bundle registers `/learn` as a bundled skill. It directs
-research and calls these tools. A skill named `learn` in a project, custom, or
-user skill root takes precedence over the bundled copy. Any later Git
-publication is a separate agent action governed by the user and the active
-store, not by this plugin.
+**Skills:** the bundle registers `/learn` and `/recall` as bundled skills. They
+direct research and lookup through these tools. A skill of the same name in a
+project, custom, or user skill root takes precedence over the bundled copy. Any
+later Git publication is a separate agent action governed by the user and the
+active store, not by this plugin.
 
 ## Install
 
